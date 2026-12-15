@@ -1,5 +1,19 @@
 # Handoff
 
+## 16 Dec — new session from the desktop: no title/logo, answers failing; no way to delete a session
+- Cause (live Railway log, 15 Dec 23:19 UTC on): the Anthropic account ran out of credit, every AI call got 400 "credit
+  balance is too low". /build HID it: saved company "New Session", no role, 20 stock bank questions, answered 200, and
+  both the launcher and the website opened the broken session. Owner topped up; one tiny call on the live key works.
+- Fix: /build runs every AI step first and writes nothing unless all answered; otherwise 503 "The AI is not answering
+  right now…" (real reason in the log: "[Build] AI unavailable, session X NOT built: …"). The stock-question fallback
+  is gone. Launcher + website show that message, do NOT open the session, and pressing again retries the SAME session
+  (no extra plan slot) unless résumé/JD changed. Launcher session rows get a × (asks first, same DELETE route as the
+  website; the test plan still gets the server's "cannot delete" message).
+- Proof: test/new-session-ai-down-e2e.js — down (dead key) 16/16, up (real key, ~3 small Haiku builds) 10/10.
+  npm test: all pass except meeting-copilot-wiring "code text … bold keywords", which fails identically on main
+  (stale since #219 restyled code boxes) — NOT touched here, still open.
+- Rollback: known-good-2026-12-16-pre-build-ai-down.
+
 ## 23 Nov (6) — rename an assessment
 - Launcher Assessment step: pencil beside the × (last card + history rows) → inline name box (Enter saves, Esc keeps).
   PATCH /api/assessments/:id {title} (own kind='assessment' only, 1-120 chars). The carry names only an EMPTY title, so a

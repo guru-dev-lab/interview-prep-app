@@ -1709,6 +1709,13 @@ app.put('/api/sessions/:id/meetings/:mid/current', authMiddleware, async (req, r
 });
 
 // BUILD session
+// The AI did not answer during a build (out of credit, bad key, outage): log the real reason for us, tell the user plainly.
+// Nothing was written, so pressing build again on the same session is safe.
+function buildAiDown(res, sessionId, err) {
+  console.error('[Build] AI unavailable, session ' + sessionId + ' NOT built:', (err && err.message) || err);
+  return res.status(503).json({ error: 'The AI is not answering right now, so this session was not built. Please try again in a minute.', aiDown: true });
+}
+
 app.post('/api/sessions/:id/build', authMiddleware, async (req, res) => {
   try {
     const s = await pool.query('SELECT * FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
@@ -1722,6 +1729,12 @@ app.post('/api/sessions/:id/build', authMiddleware, async (req, res) => {
       callClaude('Write a 2 sentence brief about the COMPANY (not the candidate). What does the company do? What industry? What is their mission? Based on the job description. No headers.', session.jd.substring(0, 4000), 150, MODEL_HAIKU),
       callClaude('Extract from this resume: the person\'s full name and ALL their work experience. Include EVERY job listed on the resume — do not skip any. Return ONLY a JSON object like {"name":"John Smith","experience":[{"company":"Acme Corp","role":"Senior Analyst","years":"2020-Present"}]}. Most recent first. No explanation, no markdown.', session.resume.substring(0, 8000), 500, MODEL_HAIKU)
     ]);
+
+    // 16 Dec: the AI refused every call (account out of credit) and this route HID it: saved "New Session", stock
+    // questions, answered 200, and both apps opened a broken session. Now: every AI step runs FIRST; if the AI does not
+    // answer, nothing is written and the app is told plainly (503). The session stays empty, so pressing again is safe.
+    const aiFail = [infoResult, profileResult, resumeResult].find(r => r.status === 'rejected');
+    if (aiFail) return buildAiDown(res, req.params.id, aiFail.reason);
 
     let company = session.company || 'New Session';
     let role = session.role || '';
@@ -1737,6 +1750,33 @@ app.post('/api/sessions/:id/build', authMiddleware, async (req, res) => {
       try { const rm = resumeResult.value.match(/\{[\s\S]*\}/); const ro = rm ? JSON.parse(rm[0]) : {}; candidateName = ro.name || ''; experience = ro.experience || []; } catch(e) {}
     }
 
+    // Step 3 (AI part): JD-specific questions — generated BEFORE anything is written (see buildAiDown)
+    const bankQuestions = (qaBank.match(/Q:\s*(.+)/g) || []).map(l => l.replace(/^Q:\s*/, '').trim()).filter(q => q.length > 10);
+    let qTxt;
+    try {
+      // Step 3a: Extract ALL tools, technologies, and must-haves from JD first
+      let jdTools = '';
+      try {
+        jdTools = await callClaude(
+          'Extract from this job description. List ALL tools, technologies, platforms, systems, languages, frameworks, and must-have requirements mentioned. One per line. Include everything — SQL, Python, Tableau, Snowflake, AWS, Excel, etc. Do not skip anything.',
+          'JOB DESCRIPTION:\n' + session.jd.substring(0, 6000) + '\n\nList every tool, technology, and must-have requirement:',
+          500, MODEL_HAIKU
+        );
+        console.log('[Build] JD tools extracted:', jdTools.substring(0, 200));
+      } catch(e) { console.log('[Build] Tool extraction failed, continuing:', e.message); }
+
+      // Step 3b: Generate questions — with extracted tools as checklist
+      qTxt = await callClaude(
+        'You are an expert interview coach. Generate questions DIRECTLY tied to the JD. No generic filler.',
+        'CANDIDATE PREPARED QUESTIONS (pick relevant ones ONLY):\n' + bankQuestions.join('\n') +
+        '\n\nJOB DESCRIPTION:\n' + session.jd.substring(0, 6000) +
+        (jdTools ? '\n\nTOOLS & TECHNOLOGIES FOUND IN JD (you MUST generate at least 1 question for EACH):\n' + jdTools : '') +
+        '\n\nINSTRUCTIONS:\nPRIORITY 1 — TOOLS & TECHNOLOGIES COVERAGE (MANDATORY):\nYou MUST generate at least 1 question for EVERY tool, technology, and must-have listed above.\nFor major tools (SQL, Python, Tableau, etc.) generate 2-3 questions.\nAsk how the candidate used each tool in production at a real company.\nDO NOT SKIP ANY. If the JD mentions it, there must be a question about it.\n\nPRIORITY 2 — JD RESPONSIBILITIES:\nFor each key responsibility, generate 1 behavioral or situational question.\n\nPRIORITY 3 — RELEVANT BANK QUESTIONS:\nPick 10-15 from the candidate list that DIRECTLY relate to the JD.\n\nDO NOT GENERATE:\n- "Tell me about yourself", "strengths", "weaknesses", "why this role", "why are you leaving", "career goals", "greatest accomplishment", "what motivates you", "questions for us"\n- Generic behavioral questions not tied to the JD\n\nOUTPUT 40-60 high-quality questions. One per line. No numbering. Just the question ending with ?\nAt the end, verify: did you cover every tool from the list above? If not, add the missing ones.',
+        4000, MODEL_HAIKU
+      );
+    } catch(e) { return buildAiDown(res, req.params.id, e); }
+
+    // Every AI step answered: now write.
     // Update session
     await pool.query('UPDATE sessions SET company=$1, role=$2, profile=$3, candidate_name=$4, experience=$5, updated_at=NOW() WHERE id=$6',
       [company, role, profile, candidateName, JSON.stringify(experience), req.params.id]);
@@ -1755,48 +1795,14 @@ app.post('/api/sessions/:id/build', authMiddleware, async (req, res) => {
       }
     }
 
-    // Step 3: Generate JD-specific questions
-    const bankQuestions = (qaBank.match(/Q:\s*(.+)/g) || []).map(l => l.replace(/^Q:\s*/, '').trim()).filter(q => q.length > 10);
-
-    try {
-      // Step 3a: Extract ALL tools, technologies, and must-haves from JD first
-      let jdTools = '';
-      try {
-        jdTools = await callClaude(
-          'Extract from this job description. List ALL tools, technologies, platforms, systems, languages, frameworks, and must-have requirements mentioned. One per line. Include everything — SQL, Python, Tableau, Snowflake, AWS, Excel, etc. Do not skip anything.',
-          'JOB DESCRIPTION:\n' + session.jd.substring(0, 6000) + '\n\nList every tool, technology, and must-have requirement:',
-          500, MODEL_HAIKU
-        );
-        console.log('[Build] JD tools extracted:', jdTools.substring(0, 200));
-      } catch(e) { console.log('[Build] Tool extraction failed, continuing:', e.message); }
-
-      // Step 3b: Generate questions — with extracted tools as checklist
-      const qTxt = await callClaude(
-        'You are an expert interview coach. Generate questions DIRECTLY tied to the JD. No generic filler.',
-        'CANDIDATE PREPARED QUESTIONS (pick relevant ones ONLY):\n' + bankQuestions.join('\n') +
-        '\n\nJOB DESCRIPTION:\n' + session.jd.substring(0, 6000) +
-        (jdTools ? '\n\nTOOLS & TECHNOLOGIES FOUND IN JD (you MUST generate at least 1 question for EACH):\n' + jdTools : '') +
-        '\n\nINSTRUCTIONS:\nPRIORITY 1 — TOOLS & TECHNOLOGIES COVERAGE (MANDATORY):\nYou MUST generate at least 1 question for EVERY tool, technology, and must-have listed above.\nFor major tools (SQL, Python, Tableau, etc.) generate 2-3 questions.\nAsk how the candidate used each tool in production at a real company.\nDO NOT SKIP ANY. If the JD mentions it, there must be a question about it.\n\nPRIORITY 2 — JD RESPONSIBILITIES:\nFor each key responsibility, generate 1 behavioral or situational question.\n\nPRIORITY 3 — RELEVANT BANK QUESTIONS:\nPick 10-15 from the candidate list that DIRECTLY relate to the JD.\n\nDO NOT GENERATE:\n- "Tell me about yourself", "strengths", "weaknesses", "why this role", "why are you leaving", "career goals", "greatest accomplishment", "what motivates you", "questions for us"\n- Generic behavioral questions not tied to the JD\n\nOUTPUT 40-60 high-quality questions. One per line. No numbering. Just the question ending with ?\nAt the end, verify: did you cover every tool from the list above? If not, add the missing ones.',
-        4000, MODEL_HAIKU
-      );
-      const qs = qTxt.split('\n').map(q => q.trim()).filter(q => q.length > 15 && q.includes('?'));
-      for (const q of qs) {
-        const key = q.toLowerCase().replace(/[^a-z]/g, '');
-        if (!existingTexts.has(key)) {
-          existingTexts.add(key);
-          await pool.query('INSERT INTO questions (session_id, text, type, sort_order) VALUES ($1, $2, $3, $4)',
-            [req.params.id, q, detectType(q), sortOrder++]);
-        }
-      }
-    } catch(e) {
-      console.error('AI question generation failed:', e.message);
-      for (const q of bankQuestions) {
-        const key = q.toLowerCase().replace(/[^a-z]/g, '');
-        if (!existingTexts.has(key)) {
-          existingTexts.add(key);
-          await pool.query('INSERT INTO questions (session_id, text, type, sort_order) VALUES ($1, $2, $3, $4)',
-            [req.params.id, q, detectType(q), sortOrder++]);
-        }
+    // Step 3 (write part): the JD-specific questions
+    const qs = qTxt.split('\n').map(q => q.trim()).filter(q => q.length > 15 && q.includes('?'));
+    for (const q of qs) {
+      const key = q.toLowerCase().replace(/[^a-z]/g, '');
+      if (!existingTexts.has(key)) {
+        existingTexts.add(key);
+        await pool.query('INSERT INTO questions (session_id, text, type, sort_order) VALUES ($1, $2, $3, $4)',
+          [req.params.id, q, detectType(q), sortOrder++]);
       }
     }
 

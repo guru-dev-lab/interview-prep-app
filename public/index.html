@@ -954,6 +954,7 @@ function resetIdleTimer() {
 });
 resetIdleTimer();
 let S=null,FI='All',CI=0,FQ=[];
+let BUILD_PENDING=null; // a session made by Build My Prep whose build failed: pressing again retries it (16 Dec)
 const $=id=>document.getElementById(id);
 const esc=s=>s?s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'):'';
 function syntaxHL(code){
@@ -1449,20 +1450,27 @@ async function buildSession(){
   if(!jd){toast('No JD content',1);return}
   const btn=$('btn-build');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Creating session...';prog(true,5);
   try{
-    const createRes=await apiFetch('/api/sessions',{method:'POST',body:JSON.stringify({resume:res,jd,company:'',role:''})});
-    if(!createRes.ok){var errData=await createRes.json().catch(()=>({}));throw new Error(errData.error||'Session creation failed')}
-    const s=await createRes.json();
-    S=s;prog(true,15);
+    // 16 Dec: a failed build (AI down) used to open the half-made session. Now it says why and stays here; pressing
+    // again retries the SAME session (each create counts against the plan) unless the résumé or JD changed.
+    let s;
+    if(BUILD_PENDING&&BUILD_PENDING.res===res&&BUILD_PENDING.jd===jd){s={id:BUILD_PENDING.id}}
+    else{
+      const createRes=await apiFetch('/api/sessions',{method:'POST',body:JSON.stringify({resume:res,jd,company:'',role:''})});
+      if(!createRes.ok){var errData=await createRes.json().catch(()=>({}));throw new Error(errData.error||'Session creation failed')}
+      s=await createRes.json();
+      BUILD_PENDING={id:s.id,res,jd};
+    }
+    prog(true,15);
     btn.innerHTML='<span class="spinner"></span>Generating questions...';prog(true,25);
     toast('AI is generating your questions...');
     const buildRes=await apiFetch(`/api/sessions/${s.id}/build`,{method:'POST'});
-    if(!buildRes.ok){toast('Build partially failed');prog(false,0);openS(s.id);return}
+    if(!buildRes.ok){var be=await buildRes.json().catch(()=>({}));throw new Error(be.error||'Could not write the questions. Press Build My Prep to try again.')}
+    BUILD_PENDING=null;S=s;
     const built=await buildRes.json();
     if(built.session)S=built.session;
     prog(true,100);setTimeout(()=>{prog(false,0);openS(S.id);toast(`${S.questions.length} questions ready`)},400);
   }catch(e){
-    toast('Error: '+e.message,1);prog(false,0);
-    if(S&&S.id)setTimeout(()=>openS(S.id),500);
+    toast(e.message,1);prog(false,0); // stays on the form: nothing half-built is opened (16 Dec)
   }finally{btn.disabled=false;btn.innerHTML='Build My Prep'}
 }
 

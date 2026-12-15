@@ -105,6 +105,8 @@ html,body{height:100%;overflow:hidden;background:transparent;color:#e2e8f0;font-
 .as-btns .as-yes{background:#DC2626;border-color:#DC2626;color:#fff}
 .as-btns .as-yes:disabled{opacity:.6}
 .as-row .as-x{align-self:center}
+.session-item .s-x{opacity:.55}
+.session-item:hover .s-x{opacity:1}
 .s-avatar-img{width:100%;height:100%;object-fit:contain;border-radius:8px;padding:4px}
 .s-avatar-letter{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
 
@@ -556,8 +558,10 @@ async function loadSessions() {
       }
       div.innerHTML = avatarHTML
         + '<div class="s-info"><div class="s-company">' + esc(company) + '</div>'
-        + '<div class="s-role"><svg class="s-role-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a4 4 0 00-8 0v2"/></svg>' + esc(s.role || 'No role') + '</div></div>';
+        + '<div class="s-role"><svg class="s-role-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a4 4 0 00-8 0v2"/></svg>' + esc(s.role || 'No role') + '</div></div>'
+        + '<button class="as-x s-x" title="Delete this session">' + AS_X + '</button>';
       div.onclick = function() { connectToSession(s.id); };
+      div.querySelector('.s-x').onclick = function (e) { e.stopPropagation(); askDeleteSession(div, s); };
       list.appendChild(div);
     });
 
@@ -565,6 +569,29 @@ async function loadSessions() {
   } catch (e) {
     showError('Failed to load sessions');
   }
+}
+
+// × on a session row (owner 16 Dec: "there is no way to delete it"). Same route as the website; the row asks first
+// (no browser dialog, it would freeze the overlay); removed from the list only after the server confirmed it.
+function askDeleteSession(el, s) {
+  var open = el.onclick; el.onclick = null; el.classList.add('as-confirm');
+  el.innerHTML = '<div class="as-t">Delete <b>' + esc(s.company || 'Untitled') + '</b>' + (s.role ? ' (' + esc(s.role) + ')' : '') + ' and everything in it?</div>'
+    + '<div class="as-btns"><button class="as-yes">Delete</button><button class="as-no">Keep</button></div>';
+  el.querySelector('.as-no').onclick = function (e) { e.stopPropagation(); loadSessions(); };
+  el.querySelector('.as-yes').onclick = async function (e) {
+    e.stopPropagation();
+    this.disabled = true; this.textContent = 'Deleting…';
+    var msg = '';
+    try {
+      var res = await fetch(SERVER + '/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE', headers: { 'Authorization': 'Bearer ' + authToken } });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok || !data.ok) msg = data.error || 'Could not delete it';
+    } catch (err) { msg = 'Could not delete it'; }
+    if (nsPending && nsPending.id === s.id && !msg) nsPending = null;
+    if (!msg) { loadSessions(); return; }
+    el.innerHTML = '<div class="as-t">' + esc(msg) + '</div><div class="as-btns"><button class="as-no">OK</button></div>';
+    el.querySelector('.as-no').onclick = function (ev) { ev.stopPropagation(); el.onclick = open; loadSessions(); };
+  };
 }
 
 function connectToSession(sessionId) {
@@ -580,7 +607,7 @@ function connectToSession(sessionId) {
 // ===== NEW SESSION (owner 23 Nov) =====
 // Same routes the website uses (POST /api/sessions, then /build), so the session is on xhire.app at once — one account,
 // one database. Résumé: the newest session's résumé by default (one click to change); JD: paste, a job link, or a file.
-var nsNewest = null, nsResume = '', nsResumeFrom = '';
+var nsNewest = null, nsResume = '', nsResumeFrom = '', nsPending = null; // nsPending: made, but its build failed
 function nsErr(msg) { var e = document.getElementById('ns-error'); e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none'; }
 function nsShowResume() {
   var st = document.getElementById('ns-res-state');
@@ -633,13 +660,25 @@ async function buildNewSession() {
       if (!fd.text || fd.text.trim().length < 50) throw new Error('Could not read that link. Paste the job description instead.');
       jd = fd.text + '\n\nJob posting URL: ' + jd;
     }
-    btn.textContent = 'Creating session...';
-    var cr = await fetch(SERVER + '/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken }, body: JSON.stringify({ resume: nsResume, jd: jd, company: '', role: '' }) });
-    var s = await cr.json().catch(function () { return {}; });
-    if (!cr.ok || !s.id) throw new Error(s.error || 'Could not create the session');
+    // 16 Dec: a build that failed (AI down) used to open the broken session anyway. Now it stays here and says why;
+    // pressing again retries the SAME session (each create counts against the plan), unless the résumé or JD changed.
+    var s;
+    if (nsPending && nsPending.resume === nsResume && nsPending.jd === jd) s = { id: nsPending.id };
+    else {
+      btn.textContent = 'Creating session...';
+      var cr = await fetch(SERVER + '/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken }, body: JSON.stringify({ resume: nsResume, jd: jd, company: '', role: '' }) });
+      s = await cr.json().catch(function () { return {}; });
+      if (!cr.ok || !s.id) throw new Error(s.error || 'Could not create the session');
+      nsPending = { id: s.id, resume: nsResume, jd: jd };
+    }
     btn.textContent = 'Writing your questions (about a minute)...';
     var br = await fetch(SERVER + '/api/sessions/' + s.id + '/build', { method: 'POST', headers: { 'Authorization': 'Bearer ' + authToken } });
-    if (!br.ok) console.warn('[New session] build answered HTTP ' + br.status + ' — opening the session anyway');
+    if (!br.ok) {
+      var be = await br.json().catch(function () { return {}; });
+      console.warn('[New session] build answered HTTP ' + br.status + ': ' + (be.error || ''));
+      throw new Error(be.error || 'Could not write the questions. Press Create session to try again.');
+    }
+    nsPending = null;
     document.getElementById('ns-jd').value = '';
     connectToSession(s.id);
   } catch (e) { nsErr(e.message); }
