@@ -1,5 +1,17 @@
 # Handoff
 
+## 16 Dec (3) — Desktop 1.1.12 RELEASED (phone-call audio, Electron 39)
+- PR #221 merged (acc7a0d), tag v1.1.12, known-good-2026-12-16-phone-call-audio. Site /download + /api/download/latest
+  now serve 1.1.12 only (Mac arm64/x64 dmg, Windows exe).
+- CI: Windows built fine; Mac job never got a GitHub macOS runner (capacity) and was cancelled after 15 min. Mac assets
+  were built LOCALLY: electron-builder 24 cannot ad-hoc sign (its build left Identifier=Electron + broken seal) →
+  built apps, `codesign --force --deep --options runtime --entitlements entitlements.mac.plist -s -`, then
+  `--prepackaged` per arch into dmg+zip, merged latest-mac.yml by hand (sha512 checked). Build OUTSIDE iCloud-synced
+  Documents or codesign fails on "detritus". Next CI release: re-run if the mac job is queued/cancelled, and check
+  the CI mac app is really signed (1.1.11's was Identifier=com.xhire.overlay).
+- Windows 1.1.12 (Electron 39) built but NOT run by me.
+- Rollback: mark v1.1.11 latest again (gh release edit v1.1.11 --latest; v1.1.12 --prerelease).
+
 ## 16 Dec (2) — iPhone call answered on the Mac: xHire never heard the interviewer (FIX PROVEN on Mac, PR #221, not released)
 - PROVEN 18:29–18:30 UTC: test build on a real iPhone call → Ch1 transcribed the caller ("How have you used Python for data
   forecasting before?"), auto-detect + answers ~3 s. Overlay stayed up. Windows on Electron 39 NOT checked.
