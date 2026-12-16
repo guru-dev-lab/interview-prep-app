@@ -19,7 +19,7 @@
     "electron-updater": "^6.1.0"
   },
   "devDependencies": {
-    "electron": "^31.0.0",
+    "electron": "~39.8.10",
     "electron-builder": "^24.13.0"
   },
   "build": {
@@ -51,7 +51,8 @@
       "entitlementsInherit": "entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Xhire needs microphone access to capture your voice during interviews.",
-        "NSScreenCaptureUsageDescription": "Xhire needs screen capture to detect interviewer audio from your meeting app."
+        "NSScreenCaptureUsageDescription": "Xhire needs screen capture to detect interviewer audio from your meeting app.",
+        "NSAudioCaptureUsageDescription": "Xhire records your Mac's sound so it can hear the interviewer, including phone calls."
       }
     },
     "win": {

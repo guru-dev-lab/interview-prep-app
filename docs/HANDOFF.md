@@ -1,5 +1,24 @@
 # Handoff
 
+## 16 Dec (2) — iPhone call answered on the Mac: xHire never heard the interviewer (OPEN, branch fix/phone-call-audio)
+- Owner lost a live interview. Railway log 17:26–17:46 UTC: his mic transcribed fine, interviewer side never produced
+  a question; "No speech detected yet" on Say; he typed the questions by hand.
+- Cause (research + one live call): desktop app is Electron 31 → 'loopback' = ScreenCaptureKit, which misses the call
+  daemon (callservicesd). Electron ≥39.0.0-beta.4 (backport 39.6/40.5) uses a Core Audio GLOBAL tap
+  (Chromium catap_audio_input_stream.mm: initStereoGlobalTapButExcludeProcesses). Needs NSAudioCaptureUsageDescription.
+- Branch: electron ~39.8.10 + NSAudioCaptureUsageDescription in extendInfo. Nothing else changed. NOT merged, no tag built.
+- Proven: probe app (same handler, screen + audio:'loopback') on Electron 39 during a REAL iPhone call on the Mac:
+  maxRMS 0.445, sound in 127/300 frames (loopback only, mic not in it). Electron 31 probe could not be run on the call
+  (macOS "Malware Blocked" on the scratch E31 copy — zip SHA matched official SHASUMS256; copy deleted).
+- NOT proven: the full app on a call. Local test build (dist → scratch copy, ad-hoc signed) ran Live 18:17 UTC;
+  server got audio both channels, no transcript, then Deepgram 1011 "no audio" at 18:18:53 (app stopped sending ~10 s
+  earlier). Owner reported the overlay "keeps disappearing" and Continuity calls not ringing; he stopped the test.
+  The log showed only a clean quit from the tray — no error captured for the disappearing.
+- Side effect: tccutil reset ScreenCapture + AudioCapture for com.xhire.overlay — installed app will ask again.
+- Next: one call with the test build + log recorded; then check Electron 31→39 breakage (overlay, shortcuts,
+  content protection) before a v* tag.
+- Rollback: known-good-2026-12-16-pre-phone-call-audio.
+
 ## 16 Dec — new session from the desktop: no title/logo, answers failing; no way to delete a session
 - Cause (live Railway log, 15 Dec 23:19 UTC on): the Anthropic account ran out of credit, every AI call got 400 "credit
   balance is too low". /build HID it: saved company "New Session", no role, 20 stock bank questions, answered 200, and
