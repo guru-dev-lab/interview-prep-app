@@ -1,6 +1,8 @@
 # Handoff
 
-## 16 Dec (2) — iPhone call answered on the Mac: xHire never heard the interviewer (OPEN, branch fix/phone-call-audio)
+## 16 Dec (2) — iPhone call answered on the Mac: xHire never heard the interviewer (FIX PROVEN on Mac, PR #221, not released)
+- PROVEN 18:29–18:30 UTC: test build on a real iPhone call → Ch1 transcribed the caller ("How have you used Python for data
+  forecasting before?"), auto-detect + answers ~3 s. Overlay stayed up. Windows on Electron 39 NOT checked.
 - Owner lost a live interview. Railway log 17:26–17:46 UTC: his mic transcribed fine, interviewer side never produced
   a question; "No speech detected yet" on Say; he typed the questions by hand.
 - Cause (research + one live call): desktop app is Electron 31 → 'loopback' = ScreenCaptureKit, which misses the call
